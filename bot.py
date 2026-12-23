@@ -77,7 +77,7 @@ async def generate_image(session, ru_prompt):
             return None, f"Ошибка промпта: {data}"
         eng = data["choices"][0]["message"]["content"].strip()
  
-    hf_url = "".join(["https://", "router.", "huggingface", ".co/hf-inference/models/black-forest-labs/FLUX.1-schnell"])
+    hf_url = "".join(["https://", "router.", "huggingface", ".co/hf-inference/models/stabilityai/stable-diffusion-3-medium-diffusers"])
     async with session.post(hf_url, headers={"Authorization": f"Bearer {HF_TOKEN}"}, json={"inputs": eng}) as img_resp:
         if img_resp.status != 200:
             err_text = await img_resp.text()
