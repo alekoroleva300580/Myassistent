@@ -80,7 +80,8 @@ async def generate_image(session, ru_prompt):
     hf_url = "".join(["https://", "router.", "huggingface", ".co/hf-inference/models/black-forest-labs/FLUX.1-schnell"])
     async with session.post(hf_url, headers={"Authorization": f"Bearer {HF_TOKEN}"}, json={"inputs": eng}) as img_resp:
         if img_resp.status != 200:
-            return None, "Генератор картинок загружается, повторите запрос через 15 секунд."
+            err_text = await img_resp.text()
+            return None, f"Ошибка генератора ({img_resp.status}): {err_text[:200]}"
         return await img_resp.read(), None
 
 async def ask_groq(session, user_text, save=True):
