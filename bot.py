@@ -62,7 +62,7 @@ async def transcribe_voice(session, file_id):
  
 async def ask_groq(session, user_text):
     chat_history.append({"role": "user", "content": user_text})
-    if len(chat_history) > 5:
+    if len(chat_history) > 3:
         chat_history.pop(1)
  
     headers = {
@@ -70,7 +70,7 @@ async def ask_groq(session, user_text):
         "Content-Type": "application/json"
     }
     payload = {
-        "model": "openai/gpt-oss-120b",
+        "model": "openai/gpt-oss-20b",
         "messages": chat_history
     }
  
