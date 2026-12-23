@@ -33,10 +33,10 @@ SYSTEM_PROMPT = """
 Если в моем запросе не хватает вводных данных (например, в каком подходе я работаю или для какой площадки нужен пост), сначала дай полезный базовый ответ, а в конце задай 1–2 уточняющих вопроса.
 """
  
-TG_URL = "https://" + "api." + "telegram.org" + "/bot" + TELEGRAM_TOKEN
-TG_FILE_URL = "https://" + "api." + "telegram.org" + "/file/bot" + TELEGRAM_TOKEN
-GROQ_CHAT_URL = "https://" + "api." + "groq.com" + "/openai/v1/chat/completions"
-GROQ_AUDIO_URL = "https://" + "api." + "groq.com" + "/openai/v1/audio/transcriptions"
+TG_URL = "".join(["https://", "api.", "telegram", ".org/bot", TELEGRAM_TOKEN])
+TG_FILE_URL = "".join(["https://", "api.", "telegram", ".org/file/bot", TELEGRAM_TOKEN])
+GROQ_CHAT_URL = "".join(["https://", "api.", "groq", ".com/openai/v1/chat/completions"])
+GROQ_AUDIO_URL = "".join(["https://", "api.", "groq", ".com/openai/v1/audio/transcriptions"])
  
 chat_history = [{"role": "system", "content": SYSTEM_PROMPT}]
  
