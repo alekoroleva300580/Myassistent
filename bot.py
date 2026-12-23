@@ -6,7 +6,8 @@ from addons import save_note, load_notes, send_voice_reply, HELP_TEXT
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 MY_TELEGRAM_ID = int(os.environ.get("MY_TELEGRAM_ID", "0"))
- 
+HF_TOKEN = os.environ.get("HF_TOKEN", "")
+
 SYSTEM_PROMPT = """Ты — мой персональный ИИ-ассистент: опытный супервизор-методист в психологии и бережный маркетолог для продвижения частной практики.
 1. Пиши структурно, без воды. Соблюдай этику психолога (без запугивания и нереалистичных обещаний).
 2. Сумбурные голосовые превращай в четкий текст.
@@ -75,9 +76,13 @@ async def generate_image(session, ru_prompt):
         if resp.status != 200:
             return None, f"Ошибка промпта: {data}"
         eng = data["choices"][0]["message"]["content"].strip()
-    url = f"{IMG_GEN_URL}{urllib.parse.quote(eng)}?width=1024&height=1024&nologo=true"
-    async with session.get(url) as img_resp:
-        return (await img_resp.read(), None) if img_resp.status == 200 else (None, "Не удалось сгенерировать картинку, попробуйте позже.")
+ 
+    hf_url = "".join(["https://", "router.", "huggingface", ".co/hf-inference/models/black-forest-labs/FLUX.1-schnell"])
+    async with session.post(hf_url, headers={"Authorization": f"Bearer {HF_TOKEN}"}, json={"inputs": eng}) as img_resp:
+        if img_resp.status != 200:
+            return None, "Генератор картинок загружается, повторите запрос через 15 секунд."
+        return await img_resp.read(), None
+
 async def ask_groq(session, user_text, save=True):
     msgs = list(chat_history) + [{"role": "user", "content": user_text}]
     payload = {"model": "openai/gpt-oss-20b", "messages": msgs}
