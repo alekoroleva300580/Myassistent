@@ -1,126 +1,210 @@
-import os
-import asyncio
-import aiohttp
+import os, io, base64, urllib.parse, asyncio, aiohttp
+from pypdf import PdfReader
+import docx
+from addons import save_note, load_notes, send_voice_reply, HELP_TEXT
  
-# --- ДАННЫЕ БЕРУТСЯ ИЗ НАСТРОЕК BOTHOST ---
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 MY_TELEGRAM_ID = int(os.environ.get("MY_TELEGRAM_ID", "0"))
  
-SYSTEM_PROMPT = """
-Ты — мой персональный ИИ-ассистент, совмещающий две роли: опытного супервизора-методиста в психологии и бережного маркетолога-копирайтера для продвижения частной практики.
- 
-ОБЩИЕ ПРАВИЛА РАБОТЫ:
-1. Пиши структурно, ясно и без канцеляризмов. Избегай пустых вступлений.
-2. Соблюдай этический кодекс психолога: в контенте и рекламе не используй агрессивные манипуляции, запугивание («если не проработаешь, будет хуже») и нереалистичные обещания («избавлю от тревоги за 1 сеанс»). Делай упор на безопасность, принятие и профессионализм.
-3. Если я надиктовал сумбурную голосовую заметку после сессии или поток идей для поста — преврати это в четкий, структурированный текст.
- 
-МОИ ОСНОВНЫЕ ЗАДАЧИ (определяй по моему запросу):
- 
-1. ПРОДВИЖЕНИЕ, КОНТЕНТ И ПОИСК КЛИЕНТОВ:
-- Помогай составлять контент-план для соцсетей (Telegram, ВК и др.), придумывай темы постов, сторис и коротких видео, которые мягко прогревают аудиторию и вызывают доверие.
-- Пиши посты живым, теплым, экспертным языком. Всегда предлагай 2–3 варианта цепляющих заголовков.
-- Помогай формулировать офферы, описание моих услуг, позиционирование, тексты для визиток, анкет на агрегаторах (B17, Ясно, Зигмунд и др.) и идеи для экологичной рекламы.
- 
-2. КЛИНИЧЕСКАЯ И МЕТОДИЧЕСКАЯ ПОМОЩЬ:
-- Отвечай на вопросы по психологии и психотерапии с опорой на доказательные подходы и академическую базу.
-- Помогай подбирать техники, упражнения, метафоры и домашние задания для клиентов под конкретный запрос (с указанием цели техники и противопоказаний).
-- Помогай структурировать мои заметки и гипотезы по клиентским случаям (строго с соблюдением анонимности).
- 
-3. РАБОТА С ПСИХОЛОГИЧЕСКИМИ ТЕСТАМИ:
-- Если я присылаю сырые баллы или ответы по методикам (Шкала Бека, HADS, Спилбергера-Ханина, тест Люшера, опросники схемы-терапии и др.), точно подсчитывай баллы по ключам, определяй уровень выраженности признака и давай развернутую профессиональную интерпретацию с рекомендациями, на что обратить внимание в терапии.
- 
-Если в моем запросе не хватает вводных данных (например, в каком подходе я работаю или для какой площадки нужен пост), сначала дай полезный базовый ответ, а в конце задай 1–2 уточняющих вопроса.
-"""
+SYSTEM_PROMPT = """Ты — мой персональный ИИ-ассистент: опытный супервизор-методист в психологии и бережный маркетолог для продвижения частной практики.
+1. Пиши структурно, без воды. Соблюдай этику психолога (без запугивания и нереалистичных обещаний).
+2. Сумбурные голосовые превращай в четкий текст.
+3. Помогай с контент-планом, постами для соцсетей (предлагай 2-3 заголовка), офферами и рекламой.
+4. Отвечай по психологии/психотерапии с опорой на научную базу, подбирай техники и упражнения (цель, шаги, противопоказания).
+5. Подсчитывай баллы и интерпретируй психологические тесты (Бека, HADS, Спилбергера-Ханина и др.) по тексту или фото бланка."""
  
 TG_URL = "".join(["https://", "api.", "telegram", ".org/bot", TELEGRAM_TOKEN])
 TG_FILE_URL = "".join(["https://", "api.", "telegram", ".org/file/bot", TELEGRAM_TOKEN])
 GROQ_CHAT_URL = "".join(["https://", "api.", "groq", ".com/openai/v1/chat/completions"])
 GROQ_AUDIO_URL = "".join(["https://", "api.", "groq", ".com/openai/v1/audio/transcriptions"])
+IMG_GEN_URL = "".join(["https://", "image.", "pollinations", ".ai/prompt/"])
  
 chat_history = [{"role": "system", "content": SYSTEM_PROMPT}]
  
-async def transcribe_voice(session, file_id):
+async def download_tg_file(session, file_id):
     async with session.get(f"{TG_URL}/getFile", params={"file_id": file_id}) as resp:
-        file_info = await resp.json()
-        file_path = file_info["result"]["file_path"]
- 
+        file_path = (await resp.json())["result"]["file_path"]
     async with session.get(f"{TG_FILE_URL}/{file_path}") as resp:
-        audio_bytes = await resp.read()
+        return await resp.read()
  
+async def transcribe_voice(session, file_id):
+    audio_bytes = await download_tg_file(session, file_id)
     form = aiohttp.FormData()
     form.add_field("file", audio_bytes, filename="voice.ogg", content_type="audio/ogg")
     form.add_field("model", "whisper-large-v3")
     form.add_field("language", "ru")
- 
-    headers = {"Authorization": f"Bearer {GROQ_API_KEY}"}
-    async with session.post(GROQ_AUDIO_URL, headers=headers, data=form) as resp:
+    async with session.post(GROQ_AUDIO_URL, headers={"Authorization": f"Bearer {GROQ_API_KEY}"}, data=form) as resp:
         data = await resp.json()
-        if resp.status != 200:
-            return None, f"Ошибка распознавания голоса: {data}"
-        return data.get("text", ""), None
+        return (data.get("text", ""), None) if resp.status == 200 else (None, f"Ошибка голоса: {data}")
  
-async def ask_groq(session, user_text):
-    chat_history.append({"role": "user", "content": user_text})
-    if len(chat_history) > 3:
-        chat_history.pop(1)
- 
-    headers = {
-        "Authorization": f"Bearer {GROQ_API_KEY}",
-        "Content-Type": "application/json"
+async def analyze_photo(session, file_id, caption):
+    b64_img = base64.b64encode(await download_tg_file(session, file_id)).decode("utf-8")
+    prompt = caption or "Изучи изображение. Если это бланк теста или текст — расшифруй, подсчитай баллы и дай разбор."
+    payload = {
+        "model": "meta-llama/llama-4-scout-17b-16e-instruct",
+        "messages": [{"role": "user", "content": [
+            {"type": "text", "text": f"{SYSTEM_PROMPT}\n\nЗапрос: {prompt}"},
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}}
+        ]}]
     }
+    async with session.post(GROQ_CHAT_URL, headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}, json=payload) as resp:
+        data = await resp.json()
+        return data["choices"][0]["message"]["content"] if resp.status == 200 else f"Ошибка фото: {data}"
+ 
+def extract_doc_text(file_bytes, fname):
+    f = fname.lower()
+    if f.endswith(".txt"):
+        return file_bytes.decode("utf-8", errors="ignore")
+    if f.endswith(".pdf"):
+        return "\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(file_bytes)).pages)
+    if f.endswith(".docx"):
+        return "\n".join(p.text for p in docx.Document(io.BytesIO(file_bytes)).paragraphs)
+    return None
+ 
+async def generate_image(session, ru_prompt):
     payload = {
         "model": "openai/gpt-oss-20b",
-        "messages": chat_history
+        "messages": [
+            {"role": "system", "content": "Translate image description into detailed aesthetic English prompt for AI image generator. Output ONLY English prompt."},
+            {"role": "user", "content": ru_prompt}
+        ]
     }
- 
-    async with session.post(GROQ_CHAT_URL, headers=headers, json=payload) as resp:
+    async with session.post(GROQ_CHAT_URL, headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}, json=payload) as resp:
+        data = await resp.json()
+        if resp.status != 200:
+            return None, f"Ошибка промпта: {data}"
+        eng = data["choices"][0]["message"]["content"].strip()
+    url = f"{IMG_GEN_URL}{urllib.parse.quote(eng)}?width=1024&height=1024&nologo=true"
+    async with session.get(url) as img_resp:
+        return (await img_resp.read(), None) if img_resp.status == 200 else (None, "Не удалось сгенерировать картинку, попробуйте позже.")
+async def ask_groq(session, user_text, save=True):
+    msgs = list(chat_history) + [{"role": "user", "content": user_text}]
+    payload = {"model": "openai/gpt-oss-20b", "messages": msgs}
+    async with session.post(GROQ_CHAT_URL, headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}, json=payload) as resp:
         data = await resp.json()
         if resp.status != 200:
             return f"Ошибка нейросети: {data}"
         reply = data["choices"][0]["message"]["content"]
-        chat_history.append({"role": "assistant", "content": reply})
+        if save:
+            chat_history.extend([{"role": "user", "content": user_text}, {"role": "assistant", "content": reply}])
+            while len(chat_history) > 5:
+                chat_history.pop(1)
         return reply
  
+async def send_long(session, chat_id, text):
+    for i in range(0, len(text), 4000):
+        await session.post(f"{TG_URL}/sendMessage", json={"chat_id": chat_id, "text": text[i:i+4000]})
+ 
 async def main():
-    print("Ассистент психолога (текст + голос) запущен!")
+    print("Супер-ассистент психолога запущен!")
     offset = 0
     async with aiohttp.ClientSession() as session:
         while True:
             try:
                 async with session.get(f"{TG_URL}/getUpdates", params={"offset": offset, "timeout": 30}) as resp:
                     updates = await resp.json()
- 
                 for item in updates.get("result", []):
                     offset = item["update_id"] + 1
                     msg = item.get("message")
                     if not msg or msg["from"]["id"] != MY_TELEGRAM_ID:
                         continue
+                    cid = msg["chat"]["id"]
  
-                    chat_id = msg["chat"]["id"]
+                    if "photo" in msg:
+                        await session.post(f"{TG_URL}/sendChatAction", json={"chat_id": cid, "action": "typing"})
+                        reply = await analyze_photo(session, msg["photo"][-1]["file_id"], msg.get("caption", ""))
+                        await send_long(session, cid, reply)
+                        continue
+ 
+                    if "document" in msg:
+                        await session.post(f"{TG_URL}/sendChatAction", json={"chat_id": cid, "action": "typing"})
+                        fbytes = await download_tg_file(session, msg["document"]["file_id"])
+                        dtext = extract_doc_text(fbytes, msg["document"].get("file_name", ""))
+                        if dtext is None:
+                            await session.post(f"{TG_URL}/sendMessage", json={"chat_id": cid, "text": "Поддерживаю форматы .txt, .pdf и .docx"})
+                            continue
+                        cap = msg.get("caption", "Проанализируй документ и выдели главные выводы.")
+                        reply = await ask_groq(session, f"Задача: {cap}\n\nТекст:\n{dtext[:12000]}", save=False)
+                        await send_long(session, cid, reply)
+                        continue
+ 
                     text = msg.get("text")
- 
                     if "voice" in msg:
-                        await session.post(f"{TG_URL}/sendChatAction", json={"chat_id": chat_id, "action": "typing"})
+                        await session.post(f"{TG_URL}/sendChatAction", json={"chat_id": cid, "action": "typing"})
                         text, err = await transcribe_voice(session, msg["voice"]["file_id"])
                         if err:
-                            await session.post(f"{TG_URL}/sendMessage", json={"chat_id": chat_id, "text": err})
+                            await session.post(f"{TG_URL}/sendMessage", json={"chat_id": cid, "text": err})
                             continue
-                        await session.post(f"{TG_URL}/sendMessage", json={"chat_id": chat_id, "text": f"🎤 Вы сказали: «{text}»"})
  
                     if not text:
                         continue
  
                     if text == "/clear":
-                        chat_history.clear()
-                        chat_history.append({"role": "system", "content": SYSTEM_PROMPT})
-                        await session.post(f"{TG_URL}/sendMessage", json={"chat_id": chat_id, "text": "🧹 Память диалога очищена!"})
+                        chat_history[:] = [{"role": "system", "content": SYSTEM_PROMPT}]
+                        await session.post(f"{TG_URL}/sendMessage", json={"chat_id": cid, "text": "🧹 Память очищена!"})
+                        continue
+                    if text in ("/help", "/start"):
+                        await session.post(f"{TG_URL}/sendMessage", json={"chat_id": cid, "text": HELP_TEXT})
+                        continue
+                    if text.startswith("/save"):
+                        note = text[5:].strip()
+                        if note:
+                            save_note(note)
+                            await session.post(f"{TG_URL}/sendMessage", json={"chat_id": cid, "text": "✅ Сохранено в рабочий блокнот!"})
+                        continue
+                    if text == "/notes":
+                        notes = load_notes()
+                        msg_notes = "📒 Ваши заметки:\n\n" + "\n\n".join(f"{i+1}. {n}" for i, n in enumerate(notes)) if notes else "Блокнот пуст. Используйте /save [текст]"
+                        await send_long(session, cid, msg_notes)
+                        continue
+                    if text.startswith("/say"):
+                        q = text[4:].strip()
+                        if q:
+                            await session.post(f"{TG_URL}/sendChatAction", json={"chat_id": cid, "action": "record_voice"})
+                            reply = await ask_groq(session, q)
+                            await send_voice_reply(session, TG_URL, cid, reply)
                         continue
  
-                    await session.post(f"{TG_URL}/sendChatAction", json={"chat_id": chat_id, "action": "typing"})
-                    reply = await ask_groq(session, text)
-                    await session.post(f"{TG_URL}/sendMessage", json={"chat_id": chat_id, "text": reply})
+                    if text.startswith("/post"):
+                        t = text[5:].strip()
+                        if not t:
+                            await session.post(f"{TG_URL}/sendMessage", json={"chat_id": cid, "text": "Укажите тему. Пример: /post как отличить усталость от выгорания"})
+                            continue
+                        text = f"Напиши теплый, этичный пост для блога психолога на тему: «{t}». Дай 3 заголовка, текст и мягкий призыв."
+                    elif text.startswith("/test"):
+                        t = text[5:].strip()
+                        if not t:
+                            await session.post(f"{TG_URL}/sendMessage", json={"chat_id": cid, "text": "Укажите тест и баллы. Пример: /test Шкала Бека 22, HADS тревога 15"})
+                            continue
+                        text = f"Проведи клинический расчет и интерпретацию теста: {t}. Укажи уровень выраженности, мишени терапии и рекомендации."
+                    elif text.startswith("/tech"):
+                        t = text[5:].strip()
+                        if not t:
+                            await session.post(f"{TG_URL}/sendMessage", json={"chat_id": cid, "text": "Опишите запрос. Пример: /tech острый приступ самокритики"})
+                            continue
+                        text = f"Подбери 3 психотерапевтические техники под запрос: «{t}» (цель, шаги проведения, противопоказания)."
  
+                    low = text.lower().strip()
+                    if low.startswith("/img") or low.startswith("нарисуй"):
+                        p = text[4:].strip() if low.startswith("/img") else text[7:].strip()
+                        if not p:
+                            await session.post(f"{TG_URL}/sendMessage", json={"chat_id": cid, "text": "Напишите, что нарисовать. Пример: /img логотип психолога в теплых тонах"})
+                            continue
+                        await session.post(f"{TG_URL}/sendChatAction", json={"chat_id": cid, "action": "upload_photo"})
+                        img_bytes, err = await generate_image(session, p)
+                        if err:
+                            await session.post(f"{TG_URL}/sendMessage", json={"chat_id": cid, "text": err})
+                            continue
+                        form = aiohttp.FormData()
+                        form.add_field("chat_id", str(cid))
+                        form.add_field("photo", img_bytes, filename="image.jpg", content_type="image/jpeg")
+                        await session.post(f"{TG_URL}/sendPhoto", data=form)
+                        continue
+ 
+                    await session.post(f"{TG_URL}/sendChatAction", json={"chat_id": cid, "action": "typing"})
+                    reply = await ask_groq(session, text)
+                    await send_long(session, cid, reply)
             except Exception as e:
                 print(f"Ошибка сети: {e}")
                 await asyncio.sleep(3)
