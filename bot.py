@@ -6,7 +6,6 @@ from addons import save_note, load_notes, send_voice_reply, HELP_TEXT
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 MY_TELEGRAM_ID = int(os.environ.get("MY_TELEGRAM_ID", "0"))
-HF_TOKEN = os.environ.get("HF_TOKEN", "")
 
 SYSTEM_PROMPT = """Ты — мой персональный ИИ-ассистент: опытный супервизор-методист в психологии и бережный маркетолог для продвижения частной практики.
 1. Пиши структурно, без воды. Соблюдай этику психолога (без запугивания и нереалистичных обещаний).
@@ -67,7 +66,7 @@ async def generate_image(session, ru_prompt):
     payload = {
         "model": "openai/gpt-oss-20b",
         "messages": [
-            {"role": "system", "content": "Translate image description into detailed aesthetic English prompt for AI image generator. Output ONLY English prompt."},
+            {"role": "system", "content": "Translate image description into a short aesthetic English prompt for AI image generator (max 15 words). Output ONLY English words without quotes."},
             {"role": "user", "content": ru_prompt}
         ]
     }
@@ -77,11 +76,12 @@ async def generate_image(session, ru_prompt):
             return None, f"Ошибка промпта: {data}"
         eng = data["choices"][0]["message"]["content"].strip()
  
-    hf_url = "".join(["https://", "router.", "huggingface", ".co/hf-inference/models/stabilityai/stable-diffusion-3-medium-diffusers"])
-    async with session.post(hf_url, headers={"Authorization": f"Bearer {HF_TOKEN}"}, json={"inputs": eng}) as img_resp:
+    encoded = urllib.parse.quote(eng)
+    url = "".join(["https://", "image.", "pollinations", ".ai/prompt/", encoded, "?width=1024&height=1024&model=flux&nologo=true"])
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+    async with session.get(url, headers=headers, timeout=60) as img_resp:
         if img_resp.status != 200:
-            err_text = await img_resp.text()
-            return None, f"Ошибка генератора ({img_resp.status}): {err_text[:200]}"
+            return None, f"Сервис картинок временно занят ({img_resp.status}), повторите запрос через 10 секунд."
         return await img_resp.read(), None
 
 async def ask_groq(session, user_text, save=True):
